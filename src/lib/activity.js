@@ -9,6 +9,7 @@ export const LOG_TYPES = {
   login_failed: { label: "ログイン失敗", icon: "alert", ok: false },
   logout: { label: "ログアウト", icon: "logout", ok: true },
   view: { label: "個人情報の閲覧", icon: "eye", ok: true },
+  view_reused: { label: "閲覧失敗（使用済みキー）", icon: "key", ok: false },
   view_failed: { label: "閲覧失敗（キー誤り）", icon: "key", ok: false },
 };
 

@@ -1,11 +1,10 @@
 import { DATA } from "./data";
+import { KEYS, load, save } from "./storage";
 
 export const MAX_FAILS = 5;
 export const LOCK_SECONDS = 30;
 export const REVEAL_SECONDS = 60;
 export const RESEND_SECONDS = 60;
-// シークレットキーの送信先として表示する管理者の携帯電話番号（伏せ字）
-export const ADMIN_PHONE_MASKED = DATA.auth.phoneMasked || "090-****-**28";
 const SESSION_KEY = "yuime_admin_session";
 
 const enc = new TextEncoder();
@@ -49,18 +48,46 @@ export function clearSession() {
 // ---------- 個人情報の復号 ----------
 const kdfSalt = b64d(DATA.kdf.salt);
 
-export async function deriveKey(secret) {
+// 使用済みキーの記録：members[i] = i番目のキーで閲覧した会員ID
+function loadUsedKeys() {
+  const v = load(KEYS.usedKeys);
+  return v?.generatedAt === DATA.generatedAt && Array.isArray(v.members) ? v.members : [];
+}
+
+async function openWith(secret, wrapped) {
   const base = await crypto.subtle.importKey("raw", enc.encode(secret), "PBKDF2", false, ["deriveKey"]);
-  return crypto.subtle.deriveKey(
+  const wrapKey = await crypto.subtle.deriveKey(
     { name: "PBKDF2", salt: kdfSalt, iterations: DATA.kdf.iterations, hash: "SHA-256" },
     base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]
   );
+  const [iv, ct] = wrapped.split(".").map(b64d);
+  const raw = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, wrapKey, ct);
+  return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
 }
 
-export async function decryptMember(member, key) {
+async function decryptMember(member, key) {
   const [iv, ct] = member.secure.split(".").map(b64d);
   const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ct);
   return JSON.parse(new TextDecoder().decode(pt));
+}
+
+// シークレットキーは1つにつき会員1名のみ有効。
+// 使えるのは「この会員に使用済みのキー」か「次の連番の未使用キー」だけ。
+// 戻り値の status: "ok" | "used"（別の会員で使用済み） | "wrong"
+export async function unlockMember(member, secret) {
+  const digits = secret.match(/\d+$/)?.[0];
+  const index = digits ? Number(digits) - DATA.kdf.keyStart : -1;
+  const wrapped = DATA.kdf.keys[index];
+  if (!wrapped) return { status: "wrong" };
+  let key;
+  try { key = await openWith(secret, wrapped); } catch { return { status: "wrong" }; }
+
+  const used = loadUsedKeys();
+  if (index > used.length) return { status: "wrong" }; // まだ発行していないキー
+  if (index < used.length && used[index] !== member.id) return { status: "used" };
+  const details = await decryptMember(member, key);
+  if (index === used.length) save(KEYS.usedKeys, { generatedAt: DATA.generatedAt, members: [...used, member.id] });
+  return { status: "ok", details };
 }
 
 // 連続失敗によるロック（モジュール単位で保持）

@@ -1,11 +1,13 @@
 // src/data/members.json を生成します：YUIME 会員のダミーデータ（国内1,500件＋海外300件）
 // ・伏せ字の項目のみ平文で保持し、氏名・連絡先などの詳細は
-//   シークレットキーから PBKDF2-SHA256 で導出した鍵で AES-256-GCM 暗号化します。
+//   ランダムなデータ鍵で AES-256-GCM 暗号化します。
+// ・データ鍵は連番のシークレットキー（YUIME-ADMIN-2026、2027、2028…）ごとに
+//   PBKDF2-SHA256 で導出した鍵で包んで保存します。1つのキーで閲覧できる会員は1名のみです。
 // ・管理画面ログイン用のパスワードもハッシュ化して保存します。
 //
 // 使い方:
 //   npm run generate
-//   SECRET_KEY="閲覧キー" ADMIN_ID="admin" ADMIN_PASSWORD="パスワード" npm run generate
+//   SECRET_KEY="最初の閲覧キー（末尾は数字）" ADMIN_ID="admin" ADMIN_PASSWORD="パスワード" npm run generate
 import { webcrypto as crypto } from "node:crypto";
 import { writeFileSync } from "node:fs";
 
@@ -17,6 +19,12 @@ const ADMIN_PHONE = process.env.ADMIN_PHONE || "090-1234-5628"; // シークレ�
 const COUNT = Number(process.env.COUNT || 1500);           // 国内会員
 const INTL_COUNT = Number(process.env.INTL_COUNT || 300);   // 海外会員
 const ITER = 150000;
+const KEY_COUNT = Number(process.env.KEY_COUNT || 2000);    // 発行できるシークレットキーの数
+
+const keyParts = SECRET_KEY.match(/^(.*?)(\d+)$/);
+if (!keyParts) throw new Error("SECRET_KEY の末尾は数字にしてください（例：YUIME-ADMIN-2026）");
+const KEY_START = Number(keyParts[2]);
+const keyAt = (i) => keyParts[1] + String(KEY_START + i).padStart(keyParts[2].length, "0");
 
 // ---------- 乱数（シード固定） ----------
 let s = 20261214;
@@ -95,11 +103,20 @@ const maskPhone = (p) => p.slice(0, 3) + "-****-**" + p.slice(-2);
 const enc = new TextEncoder();
 const b64 = (u8) => Buffer.from(u8).toString("base64");
 const salt = crypto.getRandomValues(new Uint8Array(16));
-const baseKey = await crypto.subtle.importKey("raw", enc.encode(SECRET_KEY), "PBKDF2", false, ["deriveKey"]);
-const aesKey = await crypto.subtle.deriveKey(
-  { name: "PBKDF2", salt, iterations: ITER, hash: "SHA-256" },
-  baseKey, { name: "AES-GCM", length: 256 }, false, ["encrypt"]
-);
+const dataKey = crypto.getRandomValues(new Uint8Array(32));
+const aesKey = await crypto.subtle.importKey("raw", dataKey, "AES-GCM", false, ["encrypt"]);
+// 連番の各シークレットキーでデータ鍵を包む
+const wrapDataKey = async (secret) => {
+  const base = await crypto.subtle.importKey("raw", enc.encode(secret), "PBKDF2", false, ["deriveKey"]);
+  const wrapKey = await crypto.subtle.deriveKey(
+    { name: "PBKDF2", salt, iterations: ITER, hash: "SHA-256" },
+    base, { name: "AES-GCM", length: 256 }, false, ["encrypt"]
+  );
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, wrapKey, dataKey));
+  return b64(iv) + "." + b64(ct);
+};
+const wrappedKeys = await Promise.all(Array.from({ length: KEY_COUNT }, (_, i) => wrapDataKey(keyAt(i))));
 const encrypt = async (obj) => {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, aesKey, enc.encode(JSON.stringify(obj))));
@@ -355,7 +372,7 @@ users.sort((a, b) => b.registeredAt.localeCompare(a.registeredAt));
 
 const out = {
   generatedAt: new Date().toISOString(),
-  kdf: { salt: b64(salt), iterations: ITER },
+  kdf: { salt: b64(salt), iterations: ITER, keyStart: KEY_START, keys: wrappedKeys },
   auth: { salt: b64(authSalt), hash: b64(authHash), iterations: ITER, name: ADMIN_NAME, phoneMasked: ADMIN_PHONE.replace(/^(\d{3})-\d{4}-\d{2}(\d{2})$/, "$1-****-**$2") },
   users,
 };

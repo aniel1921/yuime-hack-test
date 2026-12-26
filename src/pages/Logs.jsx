@@ -72,7 +72,7 @@ export default function Logs() {
         <div className="stat">
           <div className="stat-label"><Icon name="eye" />個人情報の閲覧</div>
           <div className="stat-value num">{fmt(views)}<small>回</small></div>
-          <div className="stat-foot"><span>キー誤り <b className="num">{fmt(logs.filter((l) => l.type === "view_failed").length)}</b>回</span></div>
+          <div className="stat-foot"><span>キー誤り <b className="num">{fmt(logs.filter((l) => l.type.startsWith("view_")).length)}</b>回</span></div>
         </div>
         <div className="stat">
           <div className="stat-label"><Icon name="clock" />最終操作</div>

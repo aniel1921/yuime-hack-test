@@ -50,8 +50,8 @@ export default function App() {
     setKeyMember(m);
   }, [showToast]);
 
-  const onKeyResult = useCallback((member, details) => {
-    addLog(details ? "view" : "view_failed", { member: memberRef(member) });
+  const onKeyResult = useCallback((member, details, type) => {
+    addLog(type, { member: memberRef(member) });
     if (details) { setKeyMember(null); setDetail({ member, details }); }
   }, [addLog]);
 
