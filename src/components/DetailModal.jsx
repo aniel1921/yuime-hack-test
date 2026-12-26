@@ -13,8 +13,9 @@ function Row({ icon, label, children }) {
   );
 }
 
-export default function DetailModal({ member: m, details: d, onClose }) {
+export default function DetailModal({ member: m, details: d, onClose, onCopyBlocked }) {
   const [left, setLeft] = useState(REVEAL_SECONDS);
+  const [shielded, setShielded] = useState(false); // 撮影対策のぼかし
 
   useEffect(() => {
     const t = setInterval(() => setLeft((s) => s - 1), 1000);
@@ -23,10 +24,48 @@ export default function DetailModal({ member: m, details: d, onClose }) {
     return () => { clearInterval(t); document.removeEventListener("visibilitychange", hide); };
   }, [onClose]);
 
+  // コピー・切り取り・右クリック・ドラッグを禁止
+  useEffect(() => {
+    const block = (e) => { e.preventDefault(); onCopyBlocked(); };
+    const events = ["copy", "cut", "contextmenu", "dragstart"];
+    events.forEach((n) => document.addEventListener(n, block));
+    return () => events.forEach((n) => document.removeEventListener(n, block));
+  }, [onCopyBlocked]);
+
+  // 画面撮影の操作（PrintScreen、Win/⌘キー、別アプリへの切り替え）を検知したらぼかす。
+  // OSやスマートフォンでの撮影そのものは、ブラウザからは防げない。
+  useEffect(() => {
+    const shield = () => setShielded(true);
+    const onKey = (e) => {
+      if (e.key === "PrintScreen" || e.key === "Meta") shield();
+      // 撮影された画像がクリップボードに残らないよう上書きする
+      if (e.key === "PrintScreen" && e.type === "keyup") navigator.clipboard?.writeText("").catch(() => {});
+    };
+    window.addEventListener("blur", shield);
+    window.addEventListener("beforeprint", shield);
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", onKey, true);
+    return () => {
+      window.removeEventListener("blur", shield);
+      window.removeEventListener("beforeprint", shield);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("keyup", onKey, true);
+    };
+  }, []);
+
   useEffect(() => { if (left <= 0) onClose(); }, [left, onClose]);
 
   return (
     <Modal onClose={onClose}>
+      {shielded && (
+        <div className="shield" role="alert">
+          <Icon name="eyeOff" />
+          <b>画面の撮影は禁止されています</b>
+          <p>個人情報保護のため、内容をぼかしています。</p>
+          <button type="button" className="btn btn-primary" onClick={() => setShielded(false)}>表示に戻る</button>
+        </div>
+      )}
+      <div className={`protected ${shielded ? "is-shielded" : ""}`} aria-hidden={shielded}>
       <div className="detail-top">
         <Avatar id={m.id} text={d.fullName} size="xl" color={false} />
         <div>
@@ -80,6 +119,7 @@ export default function DetailModal({ member: m, details: d, onClose }) {
       <div className="detail-foot">
         <span><Icon name="clock" />セキュリティ保護のため、{left}秒後に自動で閉じます</span>
         <div className="timer-bar"><i style={{ width: `${(left / REVEAL_SECONDS) * 100}%` }} /></div>
+      </div>
       </div>
     </Modal>
   );

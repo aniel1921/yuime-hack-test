@@ -3,13 +3,14 @@ import { HashRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AppContext } from "./context";
 import Layout from "./components/Layout";
 import KeyModal from "./components/KeyModal";
+import LimitModal from "./components/LimitModal";
 import DetailModal from "./components/DetailModal";
 import { Toast } from "./components/ui";
 import Login from "./pages/Login";
 import Dashboard from "./pages/Dashboard";
 import Members from "./pages/Members";
 import Logs from "./pages/Logs";
-import { clearSession, cryptoAvailable, getSession } from "./lib/security";
+import { clearSession, cryptoAvailable, getSession, viewLimit } from "./lib/security";
 import { appendLog, clearLogs, createLog, loadLogs } from "./lib/activity";
 import { refineBrowserInfo } from "./lib/browser";
 
@@ -19,6 +20,7 @@ export default function App() {
   const [session, setSession] = useState(getSession);
   const [logs, setLogs] = useState(loadLogs);
   const [keyMember, setKeyMember] = useState(null);
+  const [limit, setLimit] = useState(null);
   const [detail, setDetail] = useState(null);
   const [toast, setToast] = useState(null);
   const toastTimer = useRef();
@@ -47,15 +49,20 @@ export default function App() {
 
   const openMember = useCallback((m) => {
     if (!cryptoAvailable()) { showToast("この機能はhttps接続の環境でのみご利用いただけます", "alert"); return; }
+    const reached = viewLimit(m);
+    if (reached) { addLog("view_limited", { member: memberRef(m) }); setLimit(reached); return; }
     setKeyMember(m);
-  }, [showToast]);
+  }, [addLog, showToast]);
 
-  const onKeyResult = useCallback((member, details, type) => {
+  const onKeyResult = useCallback((member, details, type, reached) => {
     addLog(type, { member: memberRef(member) });
+    if (reached) { setKeyMember(null); setLimit(reached); }
     if (details) { setKeyMember(null); setDetail({ member, details }); }
   }, [addLog]);
 
   const closeKey = useCallback(() => setKeyMember(null), []);
+  const closeLimit = useCallback(() => setLimit(null), []);
+  const copyBlocked = useCallback(() => showToast("個人情報のコピーは禁止されています", "lock"), [showToast]);
   const closeDetail = useCallback(() => setDetail(null), []);
 
   const login = useCallback((s, adminId) => {
@@ -71,6 +78,7 @@ export default function App() {
     clearSession();
     setSession(null);
     setKeyMember(null);
+    setLimit(null);
     setDetail(null);
     showToast("ログアウトしました", "logout");
   }, [addLog, session, showToast]);
@@ -101,7 +109,8 @@ export default function App() {
       </HashRouter>
 
       {keyMember && <KeyModal member={keyMember} onClose={closeKey} onResult={onKeyResult} />}
-      {detail && <DetailModal member={detail.member} details={detail.details} onClose={closeDetail} />}
+      {limit && <LimitModal type={limit} onClose={closeLimit} />}
+      {detail && <DetailModal member={detail.member} details={detail.details} onClose={closeDetail} onCopyBlocked={copyBlocked} />}
       <Toast toast={toast} />
     </AppContext.Provider>
   );

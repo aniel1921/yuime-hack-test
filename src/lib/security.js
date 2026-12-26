@@ -5,6 +5,9 @@ export const MAX_FAILS = 5;
 export const LOCK_SECONDS = 30;
 export const REVEAL_SECONDS = 60;
 export const RESEND_SECONDS = 60;
+export const DAILY_LIMIT = 5;      // 1日に閲覧できる会員数
+export const MEMBERS_PER_KEY = 3;  // 1つのキーで閲覧できる会員数
+export const TOTAL_LIMIT = DATA.kdf.keys.length * MEMBERS_PER_KEY;
 const SESSION_KEY = "yuime_admin_session";
 
 const enc = new TextEncoder();
@@ -48,11 +51,33 @@ export function clearSession() {
 // ---------- 個人情報の復号 ----------
 const kdfSalt = b64d(DATA.kdf.salt);
 
-// 使用済みキーの記録：members[i] = i番目のキーで閲覧した会員ID
-function loadUsedKeys() {
+// 閲覧の記録
+// members：閲覧した会員IDを順番に保存（3名ごとに次のキーへ進む）
+// today：本日閲覧した会員ID（日付が変わるとリセット）
+const localDate = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
+function loadUsage() {
   const v = load(KEYS.usedKeys);
-  return v?.generatedAt === DATA.generatedAt && Array.isArray(v.members) ? v.members : [];
+  const valid = v?.generatedAt === DATA.generatedAt && Array.isArray(v.members);
+  const date = localDate();
+  return {
+    generatedAt: DATA.generatedAt,
+    members: valid ? v.members : [],
+    today: valid && v.today?.date === date ? v.today : { date, ids: [] },
+  };
 }
+
+function limitOf(usage, id) {
+  if (!usage.today.ids.includes(id) && usage.today.ids.length >= DAILY_LIMIT) return "daily";
+  if (!usage.members.includes(id) && usage.members.length >= TOTAL_LIMIT) return "total";
+  return null;
+}
+
+// 閲覧上限の確認："daily"（1日の上限） | "total"（全キーの上限） | null（閲覧可）
+export const viewLimit = (member) => limitOf(loadUsage(), member.id);
 
 async function openWith(secret, wrapped) {
   const base = await crypto.subtle.importKey("raw", enc.encode(secret), "PBKDF2", false, ["deriveKey"]);
@@ -71,22 +96,36 @@ async function decryptMember(member, key) {
   return JSON.parse(new TextDecoder().decode(pt));
 }
 
-// シークレットキーは1つにつき会員1名のみ有効。
-// 使えるのは「この会員に使用済みのキー」か「次の連番の未使用キー」だけ。
-// 戻り値の status: "ok" | "used"（別の会員で使用済み） | "wrong"
+// 1つのシークレットキーで閲覧できる会員は MEMBERS_PER_KEY 名まで。
+// 戻り値の status:
+//   "ok" | "used"（キーの上限に到達） | "other"（この会員には別のキーを使用済み）
+//   "inactive"（未有効のキー） | "daily" / "total"（閲覧上限） | "wrong"
 export async function unlockMember(member, secret) {
-  const digits = secret.match(/\d+$/)?.[0];
-  const index = digits ? Number(digits) - DATA.kdf.keyStart : -1;
-  const wrapped = DATA.kdf.keys[index];
-  if (!wrapped) return { status: "wrong" };
+  const { keyPrefix, keyStart, keyEnd, keys } = DATA.kdf;
+  const digits = secret.startsWith(keyPrefix) ? secret.slice(keyPrefix.length) : "";
+  const index = /^\d+$/.test(digits) ? Number(digits) - keyStart : -1;
+  if (index >= keys.length && index <= keyEnd - keyStart) return { status: "inactive" };
+  if (!keys[index]) return { status: "wrong" };
   let key;
-  try { key = await openWith(secret, wrapped); } catch { return { status: "wrong" }; }
+  try { key = await openWith(secret, keys[index]); } catch { return { status: "wrong" }; }
 
-  const used = loadUsedKeys();
-  if (index > used.length) return { status: "wrong" }; // まだ発行していないキー
-  if (index < used.length && used[index] !== member.id) return { status: "used" };
+  const usage = loadUsage();
+  const limit = limitOf(usage, member.id);
+  if (limit) return { status: limit };
+
+  const seen = usage.members.indexOf(member.id);
+  if (seen >= 0) {
+    if (index !== Math.floor(seen / MEMBERS_PER_KEY)) return { status: "other" };
+  } else {
+    const current = Math.floor(usage.members.length / MEMBERS_PER_KEY);
+    if (index < current) return { status: "used" };
+    if (index > current) return { status: "wrong" }; // まだ発行していないキー
+  }
+
   const details = await decryptMember(member, key);
-  if (index === used.length) save(KEYS.usedKeys, { generatedAt: DATA.generatedAt, members: [...used, member.id] });
+  if (seen < 0) usage.members.push(member.id);
+  if (!usage.today.ids.includes(member.id)) usage.today.ids.push(member.id);
+  save(KEYS.usedKeys, usage);
   return { status: "ok", details };
 }
 

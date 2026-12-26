@@ -5,7 +5,7 @@ export const KEYS = {
   data: "data",           // 会員データ（伏せ字＋暗号化済みの詳細のみ）
   logs: "activity_logs",  // ブラウザログ（ログイン・閲覧などの操作記録）
   filters: "member_filters",
-  usedKeys: "used_keys",  // 使用済みシークレットキーと会員IDの対応（キー自体は保存しない）
+  usedKeys: "used_keys",  // 閲覧した会員IDの順番と本日の閲覧数（キー自体は保存しない）
 };
 
 export function load(key, fallback = null) {

@@ -2,7 +2,7 @@
 // ・伏せ字の項目のみ平文で保持し、氏名・連絡先などの詳細は
 //   ランダムなデータ鍵で AES-256-GCM 暗号化します。
 // ・データ鍵は連番のシークレットキー（YUIME-ADMIN-2026、2027、2028…）ごとに
-//   PBKDF2-SHA256 で導出した鍵で包んで保存します。1つのキーで閲覧できる会員は1名のみです。
+//   PBKDF2-SHA256 で導出した鍵で包んで保存します。有効なキーは最初の10個（2026〜2035）です。
 // ・管理画面ログイン用のパスワードもハッシュ化して保存します。
 //
 // 使い方:
@@ -19,7 +19,8 @@ const ADMIN_PHONE = process.env.ADMIN_PHONE || "090-1234-5628"; // シークレ�
 const COUNT = Number(process.env.COUNT || 1500);           // 国内会員
 const INTL_COUNT = Number(process.env.INTL_COUNT || 300);   // 海外会員
 const ITER = 150000;
-const KEY_COUNT = Number(process.env.KEY_COUNT || 2000);    // 発行できるシークレットキーの数
+const KEY_COUNT = Number(process.env.KEY_COUNT || 10);      // 有効なシークレットキーの数（2026〜2035）
+const KEY_RESERVED = Number(process.env.KEY_RESERVED || 15); // 未有効の予約キーの数（2036〜2050）
 
 const keyParts = SECRET_KEY.match(/^(.*?)(\d+)$/);
 if (!keyParts) throw new Error("SECRET_KEY の末尾は数字にしてください（例：YUIME-ADMIN-2026）");
@@ -372,7 +373,7 @@ users.sort((a, b) => b.registeredAt.localeCompare(a.registeredAt));
 
 const out = {
   generatedAt: new Date().toISOString(),
-  kdf: { salt: b64(salt), iterations: ITER, keyStart: KEY_START, keys: wrappedKeys },
+  kdf: { salt: b64(salt), iterations: ITER, keyPrefix: keyParts[1], keyStart: KEY_START, keyEnd: KEY_START + KEY_COUNT + KEY_RESERVED - 1, keys: wrappedKeys },
   auth: { salt: b64(authSalt), hash: b64(authHash), iterations: ITER, name: ADMIN_NAME, phoneMasked: ADMIN_PHONE.replace(/^(\d{3})-\d{4}-\d{2}(\d{2})$/, "$1-****-**$2") },
   users,
 };

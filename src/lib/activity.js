@@ -10,6 +10,7 @@ export const LOG_TYPES = {
   logout: { label: "ログアウト", icon: "logout", ok: true },
   view: { label: "個人情報の閲覧", icon: "eye", ok: true },
   view_reused: { label: "閲覧失敗（使用済みキー）", icon: "key", ok: false },
+  view_limited: { label: "閲覧制限（上限到達）", icon: "lock", ok: false },
   view_failed: { label: "閲覧失敗（キー誤り）", icon: "key", ok: false },
 };
 

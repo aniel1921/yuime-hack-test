@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import Icon from "./Icon";
 import { FormError, Modal, SecretInput } from "./ui";
-import { LOCK_SECONDS, MAX_FAILS, RESEND_SECONDS, createLimiter, unlockMember } from "../lib/security";
+import { LOCK_SECONDS, MAX_FAILS, MEMBERS_PER_KEY, RESEND_SECONDS, createLimiter, unlockMember } from "../lib/security";
 
 const limiter = createLimiter();
 
@@ -44,17 +44,23 @@ export default function KeyModal({ member, onClose, onResult }) {
         onResult(member, res.details, "view");
         return;
       }
+      if (res.status === "daily" || res.status === "total") {
+        onResult(member, null, "view_limited", res.status);
+        return;
+      }
       if (res.status === "used") {
         onResult(member, null, "view_reused");
         setReissued(true);
         setResent(false);
         setResendIn(RESEND_SECONDS);
         setKey("");
-        setError("このシークレットキーは別の会員に使用済みのため、ご利用いただけません。");
+        setError(`このシークレットキーは閲覧できる会員数（${MEMBERS_PER_KEY}名）の上限に達したため、ご利用いただけません。`);
         inputRef.current?.focus();
         return;
       }
       onResult(member, null, "view_failed");
+      if (res.status === "inactive") { setError("このシークレットキーはまだ有効になっていません。ご利用には追加の権限が必要です。"); return; }
+      if (res.status === "other") { setError("この会員には、前回の閲覧時に使用したシークレットキーを入力してください。"); return; }
       const r = limiter.fail();
       setError(r.locked
         ? `シークレットキーの入力を${MAX_FAILS}回誤ったため、${LOCK_SECONDS}秒間入力を制限します。`
@@ -83,7 +89,7 @@ export default function KeyModal({ member, onClose, onResult }) {
           <div>
             <b>{reissued ? "新しいシークレットキー" : "シークレットキー"}を{resent ? "再送信" : "送信"}しました</b>
             <p>{reissued ? "ご登録のメールアドレスに" : "ご登録の携帯電話にSMSで"}お送りしました。届いたキーを入力してください。</p>
-            <p>キーは会員1名につき1つ必要です。</p>
+            <p>1つのキーで閲覧できる会員は{MEMBERS_PER_KEY}名までです。</p>
           </div>
         </div>
         <form onSubmit={submit} autoComplete="off">
